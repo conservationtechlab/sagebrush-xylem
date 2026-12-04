@@ -1,4 +1,7 @@
-"""Device key records and reading/writing them as CSV."""
+"""Device key records and reading/writing them as CSV.
+
+This script was written with the assistance of Claude Opus 5.5.
+"""
 
 import csv
 from dataclasses import asdict, dataclass, fields

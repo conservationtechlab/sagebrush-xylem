@@ -1,6 +1,8 @@
 """Read Dragino LoRaWAN keys from photos of the key stickers.
 
 Each Dragino sticker has a QR code containing ``SN;DevEUI;AppEUI;AppKey``.
+
+This script was created with assistance from Claude Opus 5.5.
 """
 
 from pathlib import Path
