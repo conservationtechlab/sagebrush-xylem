@@ -1,0 +1,178 @@
+Station model updates (option B)
+================================
+
+All stations use the same model. It is changed from the hub's control page,
+in the section "Model on the Stations". The hub sends the model to one
+station at a time, so a large model never has the HaLow link to itself for
+long, and the other stations keep sending clips.
+
+   (See HUB_OPERATIONS.md for using Tailscale and the control page)
+
+What a model can be
+  1. A species list, used with the standard BirdNET model.
+     One .txt file with one species per line, written exactly as in BirdNET's
+     labels: Scientific name_Common name. For example:
+         Turdus migratorius_American Robin
+         Corvus corax_Common Raven
+     The station then saves clips only for those species. The list replaces
+     BirdNET's location filter (the station's LATITUDE and LONGITUDE are not
+     used while a species list is in use).
+     A name BirdNET does not know is refused when the station tests the list
+     along with the line it did not recognize.
+     Any text editor will work (Notepad, PowerShell, ...): Note: the station removes
+     the hidden byte-order mark and Windows line endings these can add.
+
+  2. A custom classifier trained with BirdNET-Analyzer.
+     Its .tflite file and its labels .txt file (BirdNET-Analyzer saves them
+     as e.g. CustomClassifier.tflite and CustomClassifier_Labels.txt). The
+     station uses the classifier's own species; LATITUDE and LONGITUDE are
+     not used.
+
+  3. The standard BirdNET model: the button "Use standard BirdNET on all
+     stations". Nothing is uploaded to return to the standard BirdNET model.
+
+Making the zip
+  Put the file(s) in a zip named
+      SageMicModel_nnn.zip
+  where nnn is the next number (the control page shows it under "Select a
+  model to upload"). A folder inside the zip is fine. Only .tflite and .txt
+  files may be in it. At most 200 MB.
+  Every new model gets the next number; the hub refuses a name that was
+  already used for different files.
+
+Sending it
+  1. Open the control page, section "Model on the Stations".
+  2. Choose the zip under "Select a model to upload" and press Upload. The
+     admin password (the Node-RED Editor login) is asked for. The hub checks
+     what is in the zip and shows "species list" or "custom classifier".
+  3. Choose it under "Model to send" and press "Send to all stations".
+  4. The progress shows below the buttons, station by station:
+       ✓ pi01: SageMicModel_002 in use
+       … pi02: receiving part 7 of 16 (38 %)
+       ○ next: pi03, pi04
+       ◷ pi05: waiting for it to come back online
+     The page refreshes itself every 2 s while a model is being sent.
+  5. The Model column in the Stations table shows the model each station
+     uses and what kind it is (e.g. "species list, 12 species"). A model
+     that did not work shows only in the progress (step 4).
+
+  Which stations get it: every station not already using this model.
+  Stations already using it are skipped.
+  Offline stations, and stations whose link drops during the transfer, get
+  it by themselves once they are back online - no need to press Send again.
+  A station whose transfer was interrupted continues from the parts it
+  already has. The hub waits up to 24 h for stations to come back; after
+  that it shows "did not come back within 24 h" and you send again later.
+  Once every online station has finished, the hub does not hold up the
+  next model: you can send another one while it still waits for offline
+  stations (they then get the new one when they come back). While an online
+  station is still receiving the model, press "Stop sending" first.
+  A station taken out of use stays in the list as offline: remove it with
+  "Forget this station" (Commands) so the hub does not wait for it.
+
+Going back to an earlier model
+  Choose it under "Model to send" and press "Send to all stations". Each
+  station keeps its last 3 models, so a station that still has it only
+  switches - nothing is sent again. The hub keeps the newest 3 uploaded
+  zips; upload an older zip again if it is no longer listed.
+  "Use standard BirdNET on all stations" goes back to the standard model.
+
+Stop sending
+  "Stop sending" starts no further stations and stops waiting for offline
+  ones. The station receiving the model finishes the installation.
+
+If it goes wrong
+  "... does not load: ..."
+      The station tested the model and it did not work; the station keeps
+      its model. The hub then stops: the same model would fail on every
+      station, so it is not sent to the others, nor to stations waiting to
+      come back online ("Stopped: ... does not work on ..."). The message
+      says why, e.g. a species name BirdNET does not know, or a .tflite
+      file that is not a BirdNET-Analyzer classifier.
+      Fix the files and upload them as the next SageMicModel number.
+  "... did not start (...) - back to ..."
+      The detector did not start with the new model, so the station went
+      back to the model it had before.
+  "◷ ... waiting for it to come back online"
+      The station was offline when the model was sent. It gets the model
+      once it is back online. Outside its active hours a station with USB
+      power off has no HaLow link, so it gets the model in its next active
+      hours.
+  "◷ ... waiting for it to come back online (went offline (last: received 40 % ...))"
+      The link dropped during the transfer. Once connected, the station
+      continues the installation from where it stopped.
+  "◷ ... (no answer ...)"
+      The station is listed as online but did not answer (2 min, or 3 min
+      during the transfer). It is tried again after its next report.
+  "... given up after 10 tries" / "did not come back within 24 h"
+      Send again later; a station continues from the parts it has.
+  "unknown action model"
+      The station's software is older than model updates: update the station
+      software first (STATION_UPDATES.txt).
+
+How long it takes
+  The model goes over HaLow in parts of 512 KB, one station after the other.
+  A species list is a few KB and takes seconds. A custom classifier is
+  usually tens of MB: at roughly 1 MB/s that is about a minute per 50 MB per
+  station, plus up to a few minutes for the station to test the model and
+  restart its detector.
+
+HOW IT WORKS
+------------
+
+On the hub (Node-RED, "Models" nodes in the flow)
+  - Upload: the zip is saved as /srv/sagemic/models/SageMicModel_nnn.zip
+    (/sagemic/models inside Node-RED), listed in models.json with its sha256
+    checksum and kind. The newest 3 are kept.
+  - Send: the list of stations to update is kept in Node-RED's memory
+    (modelJob). Every 3 s "model: queue" checks whether the station being
+    updated has finished; if so, it starts the next one with a signed
+    request (the update key, as for software updates) on
+    sagemic/_ctl/<station>/update/request:
+        {"action": "model", "version", "sha256", "size", "chunk_size", "chunks"}
+  - The station asks for each part in turn: a message on
+    sagemic/_ctl/<station>/update/progress with "stage": "chunk" and
+    "need": <part number>. "model: progress" reads that part of the zip and
+    sends it on sagemic/_ctl/<station>/model/chunk. A part is at most 512 KB
+    (about 700 KB in base64), under the broker's 1 MB message limit.
+  - The station decides the pace: it asks for the next part only after
+    writing the last one.
+  - A station that goes offline (its "offline" message, sent by the broker
+    when its connection drops) or stops answering (2 min if it never
+    answered, 3 min while receiving, 15 min while it tests the model) is
+    set aside as waiting, and the next station starts. Offline stations are
+    set aside the same way when the model is sent.
+  - A waiting station is put back in line once it reports in again (its
+    update agent's state, or its status); it is then sent the request again
+    and continues from the parts it has. At most 10 tries per station; the
+    job ends when every station has finished, after 24 h, or with Stop.
+  - A station that reports busy (e.g. installing software) waits the same way.
+
+On the station (station/sagemic_update.py)
+  - Checks the signature, then receives the parts into
+    ~/sagemic_models/.download-<checksum>.part. If that file is already
+    there from an interrupted transfer, it continues from where it stopped.
+  - Checks the whole zip against the signed sha256 checksum.
+  - Unpacks it and tests it: sagemic_local.py --test-model loads the model
+    and analyzes 3 s of silence with it. A species list is also checked
+    against BirdNET's species names.
+  - Moves it to ~/sagemic_models/SageMicModel_nnn/ and writes the model's
+    name to ~/sagemic_models/current, then restarts the detector.
+  - Waits for the detector to report that it loaded the model. If the
+    detector reports a problem, or nothing within 5 min, the previous model
+    is put back in ~/sagemic_models/current and the detector restarted.
+  - Keeps the model in use and the newest 2 others; older ones are deleted.
+  - The station's update state (sagemic/_ctl/<station>/update/state) lists
+    the model in use and the models on the station; the hub shows it in the
+    Model column.
+
+  If the detector itself cannot load the model when it starts (for example
+  after a power cut in the middle of a switch), it uses the standard BirdNET
+  model and the station shows the warning "model not loaded, standard BirdNET
+  in use: ..." on the control page.
+
+Checking on the station (SSH, see HUB_OPERATIONS.md)
+    cat ~/sagemic_models/current                   model in use
+    ls ~/sagemic_models                            models on the station
+    journalctl -u sagemic_local | grep Model:      what the detector loaded
+    journalctl -u sagemic_update -n 30 --no-pager  the last model transfer
