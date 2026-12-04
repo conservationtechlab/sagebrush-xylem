@@ -32,6 +32,15 @@ For added security, we configured TLS for communication to and from the Broker. 
  and basic instructions to configure TLS and configuring publisher/subscriber keys are in the mqtt broker folder
 in this repository.
 
+## SageMic Hub
+
+The sagemic_hub folder contains the scripts and instructions for the SageMic hub, the Raspberry Pi
+that sits between a site's HaLow network and Starlink. It updates the SageMic stations' software and
+model over the air and shows whether each station received and installed the update. It also
+receives the stations' clips and uploads them to the TBMQ broker, and gives the stations their
+addresses and time. Installation is in [sagemic_hub/README.md](sagemic_hub/README.md), and the
+supporting documents are in [sagemic_hub/docs](sagemic_hub/docs/INDEX.md).
+
 ## Socket Handlers - Deprecated (Replaced by TBMQ adoption)
 
 There are instructions for setting up persistent data transfer between servers that

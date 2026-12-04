@@ -1,0 +1,34 @@
+SageMic hub - connecting Starlink at the site
+=============================================
+
+At the site, the hub gets its internet from Starlink through its second
+Ethernet port, eth1: a USB-Ethernet adapter plugged into the hub. The hub uses
+it to upload the clips to the cloud and to be reachable from the office over
+Tailscale. Do this after the hub is installed (README.md steps 1-7).
+
+1. Cable the hub to Starlink
+   Plug the USB-Ethernet adapter into a blue USB 3 port on the hub, and cable
+   it to the Starlink router's Ethernet port. (Some Starlink kits need
+   Starlink's own Ethernet adapter for this.)
+
+2. Check the internet connection
+   Wait a minute, then on the hub:
+     sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh check
+   Pass:  under "Internet (Starlink) connection":
+            OK    internet via eth1
+            OK    internet reachable
+
+3. Check the cloud upload
+   Open the control page (http://sagemic-hub.local:1880/sagemic/control, login viewer).
+   Pass:  "Cloud upload: connected".
+
+4. Check remote access from the office (Tailscale instructions are in the Hub's README.md)
+   On an office computer with the Tailscale app signed in, open
+     http://sagemic-hub-site<N>:1880/sagemic/control     (your site number in place of <N>)
+   Pass:  the control page opens.
+
+5. Turn the hub's Wi-Fi off for the field
+   On the hub:
+     sudo bash ~/SageMicHub/setup_hub.sh wifi off
+   From the next power-up the hub uses only HaLow (eth0) and Starlink (eth1).
+   (Back on:  sudo bash ~/SageMicHub/setup_hub.sh wifi on, then restart.)

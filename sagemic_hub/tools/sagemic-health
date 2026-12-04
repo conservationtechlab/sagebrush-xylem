@@ -1,0 +1,152 @@
+#!/bin/bash
+# SageMic hub self-check (systemd timer sagemic-health, every 5 minutes).
+# Installed to /usr/local/sbin by setup_hub.sh, step 'care'.
+#
+# Checks: containers running, MQTT round trip through Mosquitto, Node-RED receiver
+# online, control page answering, dnsmasq and chrony running, MQTT firewall in place,
+# USB-Ethernet adapter present (when there is no internet), disk space, days left on
+# the cloud certificate (warns below 30).
+# Repairs, so a stuck hub recovers without a site visit:
+#   dnsmasq / chrony not running   -> restart it at once
+#   MQTT firewall missing          -> apply it again at once
+#   broker / Node-RED failing      -> 3rd failure in a row: check Mosquitto's files (owner
+#                                     put right, reason shown), then restart the containers
+#                                     6th failure in a row: reboot the hub
+#                                     (at most one reboot by this check per 6 hours)
+# Writes /srv/sagemic/clips/health.json for the control page.
+set -uo pipefail
+
+APP=/opt/sagemic-hub
+STATE=/var/lib/sagemic-health
+OUT=/srv/sagemic/clips/health.json
+USERS=/etc/sagemic-hub/mqtt-users.json
+mkdir -p "$STATE"
+
+# the test login goes in root-only options files, not on the command line (where any user
+# on the hub could read the password with ps)
+pw="$(python3 -c "import json,sys; print(next(u['password'] for u in json.load(open(sys.argv[1])) if u['user']=='sagemic-hub-admin'))" "$USERS" 2>/dev/null || true)"
+MQ_OPTS="$STATE/mqtt"
+( umask 077; mkdir -p "$MQ_OPTS"
+  for c in mosquitto_pub mosquitto_sub; do printf -- '-u sagemic-hub-admin\n-P %s\n' "$pw" > "$MQ_OPTS/$c"; done )
+export XDG_CONFIG_HOME="$MQ_OPTS"
+mq=(-h localhost)
+problems=()      # anything wrong
+app_bad=0        # broker / Node-RED trouble that a container restart may fix
+log() { logger -t sagemic-health "$*"; echo "$*"; }
+
+for s in dnsmasq chrony; do
+  if ! systemctl is-active --quiet "$s"; then
+    problems+=("$s was not running - restarted")
+    systemctl restart "$s" || problems+=("$s does not start")
+  fi
+done
+
+# the MQTT firewall (only the HaLow side may reach the broker): put it back if it is gone
+if [[ -x /usr/local/sbin/sagemic-hub-firewall ]] && command -v iptables >/dev/null; then
+  if ! iptables -C DOCKER-USER -j SAGEMIC-HUB 2>/dev/null \
+     || ! iptables -S SAGEMIC-HUB 2>/dev/null | grep -q -- '--dport 1883 -j DROP'; then
+    if systemctl restart sagemic-hub-firewall 2>/dev/null && iptables -C DOCKER-USER -j SAGEMIC-HUB 2>/dev/null; then
+      problems+=("MQTT firewall was not in place - applied again")
+    else
+      problems+=("MQTT firewall cannot be applied - the broker may be reachable from Wi-Fi / Starlink / Tailscale")
+    fi
+  fi
+fi
+
+# no internet because the USB-Ethernet adapter (Starlink side) is gone or not recognised: say so
+# (a bench hub on Wi-Fi has a default route and no adapter - nothing to report then)
+if ! ip link show eth1 >/dev/null 2>&1 && [[ -z "$(ip route show default 2>/dev/null)" ]]; then
+  problems+=("no internet: the USB-Ethernet adapter (eth1, Starlink side) is not found - check it is plugged in, or try another adapter")
+fi
+
+up=$(cut -d. -f1 /proc/uptime)
+if (( up < 300 )); then
+  :   # first 5 minutes after boot: Docker and Node-RED may still be starting - no broker checks yet
+elif [[ -f "$APP/docker-compose.yml" ]]; then
+  # time limits: a hung Docker must not hang this check (it would stop all repairs)
+  running="$(cd "$APP" && timeout 60 docker compose ps --status running --services 2>/dev/null || true)"
+  for s in mosquitto nodered; do
+    grep -qx "$s" <<<"$running" || { problems+=("container $s not running"); app_bad=1; }
+  done
+  got="$( (mosquitto_sub "${mq[@]}" -i sagemic-health-sub -t sagemic/_ctl/health -C 1 -W 15 &
+           sleep 2; mosquitto_pub "${mq[@]}" -i sagemic-health-pub -t sagemic/_ctl/health -m ok -q 1) 2>/dev/null | head -1 || true)"
+  [[ "$got" == ok ]] || { problems+=("MQTT round trip through the broker failed"); app_bad=1; }
+  got="$(mosquitto_sub "${mq[@]}" -i sagemic-health-presence -t sagemic/_ctl/receiver/hub -C 1 -W 10 2>/dev/null || true)"
+  [[ "$got" == 1 ]] || { problems+=("Node-RED receiver not online - stations hold their clips"); app_bad=1; }
+  code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://localhost:1880/sagemic/control || true)"
+  [[ "$code" == 401 || "$code" == 200 ]] || { problems+=("control page not answering (HTTP $code)"); app_bad=1; }
+fi
+
+free_mb=$(df -Pm /srv/sagemic 2>/dev/null | awk 'NR==2{print $4}')
+(( ${free_mb:-0} < 2048 )) && problems+=("only ${free_mb} MB free - clips not uploaded yet are filling the card")
+
+# cloud certificate: warn 30 days before it runs out (then uploads stop)
+cert_days=""
+CERT=/etc/sagemic-hub/certs/client.crt
+if [[ -r "$CERT" ]]; then
+  end="$(openssl x509 -enddate -noout -in "$CERT" 2>/dev/null | cut -d= -f2)"
+  if [[ -n "$end" ]] && end_s=$(date -d "$end" +%s 2>/dev/null); then
+    cert_days=$(( (end_s - $(date +%s)) / 86400 ))
+    if (( cert_days < 0 )); then problems+=("cloud certificate expired - uploads stop; renew it (docs/HUB_OPERATIONS.md)")
+    elif (( cert_days < 30 )); then problems+=("cloud certificate runs out in $cert_days days - renew it (docs/HUB_OPERATIONS.md)"); fi
+  fi
+fi
+
+# repairs for broker / Node-RED trouble
+fails=$(cat "$STATE/fails" 2>/dev/null || echo 0)
+if (( app_bad )); then fails=$((fails + 1)); else fails=0; fi
+echo "$fails" > "$STATE/fails"
+action=""
+if (( fails == 3 )); then
+  # before restarting: a broker that cannot start because of its own files would only
+  # fail again - check them and put right what can be put right
+  mqd="$APP/mosquitto"
+  for f in mosquitto.conf passwd acl; do
+    [[ -s "$mqd/$f" ]] || problems+=("Mosquitto file $f missing or empty - run: sudo bash ~/SageMicHub/setup_hub.sh services")
+  done
+  for f in passwd acl; do      # Mosquitto runs as user 1883 and must be able to read these
+    if [[ -f "$mqd/$f" && "$(stat -c %u "$mqd/$f")" != 1883 ]]; then
+      chown 1883:1883 "$mqd/$f" && chmod 600 "$mqd/$f" && problems+=("Mosquitto $f had the wrong owner - corrected")
+    fi
+  done
+  if ! grep -qx mosquitto <<<"${running:-}"; then    # say why it stopped (on the control page too)
+    why="$(cd "$APP" && timeout 30 docker compose logs --no-log-prefix --tail 20 mosquitto 2>/dev/null \
+           | grep -iE 'error|unable|denied|fail' | tail -1 | cut -c1-200 || true)"
+    [[ -n "$why" ]] && problems+=("Mosquitto says: $why")
+  fi
+  action="containers restarted (3rd failed check in a row)"
+  log "$action: ${problems[*]}"
+  (cd "$APP" && timeout 180 docker compose restart) >/dev/null 2>&1 || true
+elif (( fails >= 6 )); then
+  last=$(cat "$STATE/last_reboot" 2>/dev/null || echo 0)
+  if (( $(date +%s) - last > 6 * 3600 )); then
+    date +%s > "$STATE/last_reboot"
+    echo 0 > "$STATE/fails"
+    log "rebooting the hub (6th failed check in a row): ${problems[*]}"
+    python3 - "$OUT" "rebooting (6th failed check in a row)" "${problems[@]}" <<'EOF' || true
+import json, sys, time
+json.dump({"updated": int(time.time()), "ok": False, "action": sys.argv[2], "problems": sys.argv[3:]}, open(sys.argv[1], "w"))
+EOF
+    systemctl reboot
+    exit 0
+  fi
+  action="would reboot, but did so less than 6 hours ago - waiting"
+fi
+
+python3 - "$OUT" "$fails" "$action" "$cert_days" "${problems[@]}" <<'EOF'
+import json, os, sys, time
+out, fails, action, cert, problems = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5:]
+st = {"updated": int(time.time()), "ok": not problems, "problems": problems,
+      "failed_checks_in_a_row": fails, "action": action or None,
+      "cert_days_left": int(cert) if cert.lstrip("-").isdigit() else None}
+try:
+    st["last_reboot_by_health"] = int(open("/var/lib/sagemic-health/last_reboot").read())
+except (OSError, ValueError):
+    st["last_reboot_by_health"] = None
+tmp = out + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(st, f)
+os.replace(tmp, out)
+EOF
+(( ${#problems[@]} )) && log "problems: ${problems[*]}${action:+ - $action}"
+exit 0

@@ -1,0 +1,170 @@
+SageMic hub: functional test
+============================
+
+This is a system functional test. Do the parts in order; each says what to do
+and what "pass" looks like. 
+
+  [hub]      = in a terminal window on the PC, SSH into the hub:
+               on site:          ssh pi@sagemic-hub.local
+               from the office:  ssh pi@sagemic-hub-site<N>   (Tailscale)
+  [station]  = in a terminal window on the PC, SSH into a station through the hub:
+               ssh -J pi@sagemic-hub.local pi@<station IP>
+               (the station's IP address is on the control page)
+  [browser]  = a web browser on the PC. On site the PC is on the same network as
+               the hub's eth1 (the Starlink router's Wi-Fi, or a cable to eth1).
+  Control page   http://sagemic-hub.local:1880/sagemic/control   (login viewer;
+                 every change asks for the admin password)
+  
+Addresses: site N = 192.168.(100+N).x (hub .1, gate .2, stations .50 and up).
+
+
+1. Hub status
+-------------
+[hub]  sudo bash ~/SageMicHub/setup_hub.sh status
+Pass:  under "Check" every line is OK: mosquitto and nodered running, MQTT
+       works, Node-RED receiver online, control page answers, DHCP and time
+       server running, cloud upload running.
+Fail:  a container not running ->
+         cd /opt/sagemic-hub && sudo docker compose logs --tail 50 <name>
+
+
+2. Web pages and logins
+-----------------------
+[browser]  Open the control page. Use a private window (Ctrl+Shift+N) so no
+           earlier login is remembered.
+Pass:  it asks for a login; user viewer and the control page password open it.
+[browser]  Open the Node-RED editor  http://sagemic-hub.local:1880
+Pass:  user admin and the editor password open it.
+
+
+3. eth1 port (USB-Ethernet adapter)
+-----------------------------------
+Checks the hub's second Ethernet port - the one Starlink is cabled to in the
+field - by connecting the PC to the hub through it.
+Plug the USB-Ethernet adapter into a blue USB 3 port on the hub and cable the
+PC's Ethernet port straight to it (the PC's Ethernet set to automatic, the
+Windows default). Wait a minute.
+[hub]  ip -br addr show eth1
+Pass:  eth1 is UP with a 169.254.x.x address.
+[PC]   in PowerShell:  ipconfig
+Pass:  the PC's Ethernet adapter also has a 169.254.x.x address (expected).
+[PC]   ssh pi@<the hub's 169.254.x.x address from above>
+Pass:  you are logged in to the hub. (Use the address, not sagemic-hub.local,
+       so the connection is sure to go through eth1 and not Wi-Fi.)
+Fail:  eth1 has no 169.254 address ->  sudo bash ~/SageMicHub/setup_hub.sh uplink
+       and check again; eth1 not listed at all -> the adapter is not recognized:
+       try another USB port or adapter.
+Unplug the PC's cable afterwards (in the field eth1 goes to the Starlink router).
+
+
+4. Gate and station addresses
+-----------------------------
+[hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh status
+Pass:  the gate is listed at 192.168.(100+N).2 ("fixed"), and each station Pi
+       is type "station" with a fixed address (.50 and up).
+       (A device moves to its fixed address at its next power cycle - unplug
+       it for 10 s; sudo reboot keeps the old address.)
+
+
+5. Stations online
+------------------
+[browser]  Control page.
+Pass:  every station is listed, online, with its IP address and version, and
+       no "clock not synced" warning.
+[station] SSH into the station: use command  timedatectl | grep synchronized
+Pass:  System clock synchronized: yes
+
+
+6. Clips reach the hub
+----------------------
+On one station, make a test clip (random bytes are fine - the hub does not
+play it):
+[station]  B=$(awk '/BASE_PATH/{print $2}' ~/sagemic/config/config.yaml | tr -d '"'); D=$(date +%F)
+           mkdir -p "$B/$D"; head -c 100000 /dev/urandom > "$B/$D/${D}_$(date +%H-%M-%S)_test_bird_0.99.flac"
+[browser]  Control page: click the station, Commands -> Send waiting clips.
+Pass:  [hub]      ls /srv/sagemic/clips/<station>/$(date +%F)/      -> the test clip
+       [station]  tail -1 "$B/delivered_clips.log"                -> the same clip
+The station deletes the test clip by its normal clean-up; on the hub delete it
+by hand if you like.
+
+
+7. Clips reach the cloud and the NAS
+------------------------------------
+[browser]  Control page: "Cloud upload (...): connected - 0 clip(s) waiting".
+[hub]      journalctl -u sagemic-upstream -n 20 --no-pager
+Pass:  "uploaded <station>/<date>/<clip>" for the test clip from part 6.
+       On the NAS: Saguaro/sagebase/sagemic/site<N>-<station> has the clip.
+
+
+8. Control page
+---------------
+[browser]  Control page, top line "Hub software: commit ... (date)".
+Pass:  the same commit as  git -C ~/SageMicHub log --oneline -1  on the hub.
+[browser]  Control page, click a station.
+Pass:  its settings fill in ("Read from the station at ...").
+Change Confidence threshold (e.g. 0.5 -> 0.55) and Save.
+Pass:  it asks for the admin password; with it: "<station>: saved ...", and the
+       new value after "Read again". Set it back the same way.
+Commands -> Pause detection, then Resume detection.
+Pass:  the station's answer shows under the buttons each time.
+(A station with only software and model updates - dev-OTA, it sends a
+description: no Settings card, "No commands for <station>", and only its own
+columns, e.g. Detector. Pass: it shows that way, with Address, State, Version
+and its model.)
+
+
+9. Station software update (when there is a new version)
+--------------------------------------------------------
+[PC]       Make the zip from GitHub: STATION_UPDATES.txt, step 1 (tag the
+           commit, git archive, push the tag).
+[browser]  Control page, "Update software on the Stations": choose the zip
+           (the format for the name of the zip file must be
+           SageMicStation_Version_nnn where nnn is the next numbered version,
+           e.g. SageMicStation_Version_004.zip), Upload.
+Pass:  "SageMicStation_Version_004 is ready to install".
+"Install on": one station, Install.
+Pass:  verify, check, backup, install, health, done are ticked in turn (1-4
+       minutes) and the station's version shows "up to date".
+Then "Install on": All stations, Install.
+Pass:  all stations "up to date". A station that is offline shows (amber)
+       "offline - sent once it is back online"; once it is back it installs
+       and shows "up to date".
+(No new version to install? "Reinstall same version" on one station tests
+the same path.)
+
+
+10. Model on the stations (when the stations use a species list or a classifier)
+-------------------------------------------------------------------------------
+[PC]       Make the model zip: MODEL_UPDATES.txt, "Making the zip"
+           (SageMicModel_nnn.zip with the next number).
+[browser]  Control page, "Model on the Stations": choose the zip, Upload.
+Pass:  "SageMicModel_001 (species list) is on the hub, ready to send" (or
+       "custom classifier").
+"Model to send": the new model, "Send to all stations".
+Pass:  one station after the other shows "SageMicModel_001 in use", and the
+       Model column shows it for every online station.
+[station]  cat ~/sagemic_models/current     -> SageMicModel_001
+Then "Use standard BirdNET on all stations" if the stations should not keep it.
+Pass:  the Model column shows "standard BirdNET" for every online station.
+
+
+11. Restart - the hub
+-----------
+[hub]  sudo reboot      Wait 3 minutes.
+Pass:  part 1 all OK again, and the control page shows every station online
+       without touching the stations.
+
+
+12. Ready for the field
+-----------------------
+Wi-Fi off on the hub and the stations (HaLow and Starlink only):
+[hub]      nmcli radio wifi      -> disabled (or "missing")
+[station]  nmcli radio wifi      -> disabled
+(Turn it off with  sudo bash ~/SageMicHub/setup_hub.sh wifi off  on the hub and
+ sudo nmcli radio wifi off  on each station, then
+ power-cycle them.)
+Remote access: on an office computer with the Tailscale app signed in, open
+  http://sagemic-hub-site<N>:1880/sagemic/control
+Pass:  the control page opens.
+Backup: a current backup of the hub is copied off the hub to a safe place
+  (sudo bash ~/SageMicHub/setup_hub.sh backup - see docs/HUB_OPERATIONS.md).

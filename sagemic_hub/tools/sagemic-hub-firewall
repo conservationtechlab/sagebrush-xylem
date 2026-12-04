@@ -1,0 +1,34 @@
+#!/bin/bash
+# Lets only the HaLow side (and the hub's own containers) reach the MQTT broker.
+# MQTT needs a login, but the stations' shared login is on every station's SD
+# card, so the broker must not be reachable from the Wi-Fi / Starlink / Tailscale
+# side at all. The web page (Node-RED 1880) stays reachable there - it needs
+# a password.
+#
+# Installed to /usr/local/sbin by setup_hub.sh and run by
+# sagemic-hub-firewall.service before Docker starts, so the broker is never
+# reachable unprotected (Docker keeps an existing DOCKER-USER chain and only
+# adds its jump to it). Ports are published on IPv4 only (docker-compose.yml),
+# so IPv6 needs no rules here.
+#   sagemic-hub-firewall          apply
+#   sagemic-hub-firewall --off    remove
+set -euo pipefail
+
+HALOW_IFACE="${HALOW_IFACE:-eth0}"
+CHAIN=SAGEMIC-HUB
+
+# Docker publishes ports through FORWARD; its DOCKER-USER chain is where our own rules go
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -D DOCKER-USER -j "$CHAIN" 2>/dev/null || true
+iptables -F "$CHAIN" 2>/dev/null || true
+iptables -X "$CHAIN" 2>/dev/null || true
+[[ "${1:-}" == "--off" ]] && { echo "SageMic hub firewall removed"; exit 0; }
+
+iptables -N "$CHAIN"
+iptables -A "$CHAIN" -i "$HALOW_IFACE" -j RETURN       # HaLow side: stations, gate
+iptables -A "$CHAIN" -i lo -j RETURN
+iptables -A "$CHAIN" -i docker0 -j RETURN              # containers talking to each other
+iptables -A "$CHAIN" -i br+ -j RETURN
+iptables -A "$CHAIN" -p tcp --dport 1883 -j DROP         # MQTT from anywhere else
+iptables -I DOCKER-USER 1 -j "$CHAIN"
+echo "SageMic hub firewall: MQTT only from $HALOW_IFACE"

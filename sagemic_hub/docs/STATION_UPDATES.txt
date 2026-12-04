@@ -1,0 +1,427 @@
+Station software updates (option B)SageMic - updating the station software through the hub
+=======================================================
+
+New station software is copied to the hub.  The hub sends it to the
+stations over HaLow. This works from an office computer (over Tailscale), using the
+control page on the hub.  The hub saves the last 5 updates in case a roll back is required.
+The station saves the last 3 updates.
+
+The first install on a new Pi is from GitHub (the SageMic repository's
+README.md, "With a SageMic hub"). Everything after that can be done from the hub's control page.
+
+What you need
+  - The new station software on GitHub (the SageMic repository), and on the
+    PC: Git for Windows (git-scm.com) and a copy of the repository made with
+    git clone (step 1). To put the version tag on GitHub (step 1e) your
+    GitHub account needs write access to the repository.
+  - The control page login (the login user is 'viewer') to open the page, and the
+    admin password (the Node-RED editor login) to upload and install.
+
+   (See HUB_OPERATIONS.md for instructions on using tailscale and the control page)
+
+Addresses          From a local computer                           Connect through tailscale
+  Control page     http://sagemic-hub.local:1880/sagemic/control   http://sagemic-hub-site0:1880/sagemic/control
+  Node-RED         http://sagemic-hub.local:1880                   http://sagemic-hub-site0:1880
+  
+  For another site, use its number in place of 0, e.g. sagemic-hub-site3.
+  If the name doesn't open, use the hub's number address instead (starting
+  with 100.): click the Tailscale icon in the taskbar, find
+  sagemic-hub-site<N>, and use the address next to it.
+  
+Versions
+  The zip's file name is its version:
+    SageMicStation_Version_004.zip  ->  version SageMicStation_Version_004
+  The format for the name of the zip file must be SageMicStation_Version_nnn
+  where nnn is the next numbered version - every new set of files gets the
+  next number. Each version is also a tag on GitHub, on the commit its zip
+  was made from, so the tags are the list of versions (step 1b finds the
+  next number from them; the control page also shows it under "Select a
+  file to upload"). Use the same zip, and so the same number, at every
+  site. The hub refuses:
+    - a file named differently (e.g. SageMicStation_Pi.zip, or Windows'
+      "SageMicStation_Version_004 (1).zip")
+    - a number that was already used for different files - one number always
+      means one exact set of files
+  Uploading the same zip again is fine. The hub keeps the newest 5 zips in
+  /srv/sagemic/updates. 
+  
+  
+  If you need to change the name of the file, the pattern (SageMicStation_Version_ + 3 digits) is
+  set in docker/docker-compose.yml of the hub folder (SAGEMIC_VERSION_PREFIX and
+  SAGEMIC_VERSION_DIGITS); change it there and run setup_hub.sh again.
+  Stations that still run software from before this naming show "different"
+  until they have been updated once.
+
+
+1. Make the package (on the PC, from GitHub)
+   The zip is made from a commit that is on GitHub, and that commit is tagged
+   with the zip's version, so each version number always points to one exact
+   set of files. All commands are typed in PowerShell. Git runs on the PC, in
+   your copy of the repository; it only talks to GitHub for clone, pull,
+   fetch and push.
+
+   Once per PC: make the copy of the repository (not GitHub's "Download ZIP":
+   that copy has no history or tags, and the commands below do not work in it)
+        cd C:\Users\<you>\Documents
+        git clone -b dev https://github.com/conservationtechlab/sagemic.git
+   This makes the folder sagemic. Use the branch new versions come from
+   (dev now, main once the station work is merged).
+
+   a. Go to your copy and update it from GitHub:
+        cd C:\Users\<you>\Documents\sagemic
+        git checkout dev
+        git pull
+      Pass: "Already up to date." or a list of the updated files.
+      "not a git repository": you are in the wrong folder.
+
+   b. Find the next version number from the tags on GitHub:
+        git fetch --tags
+        git tag -l "SageMicStation_Version_*" | Sort-Object | Select-Object -Last 1
+      It shows the newest version, e.g. SageMicStation_Version_003 - so this
+      one is SageMicStation_Version_004. Nothing shown: this is the first,
+      SageMicStation_Version_001. (git fetch --tags brings in versions others
+      made on another PC, so two people never pick the same number.)
+
+   c. Tag the commit with that version and a short note of what changed:
+        git tag -a SageMicStation_Version_004 -m "What changed in this version"
+      Refused with "already exists": that number is used - take the next one.
+
+   d. Make the zip from the tag - the station folder and the two programs
+      next to it, exactly as they are in that commit (files changed on the
+      PC but not committed stay out):
+        git archive --format=zip -o ..\SageMicStation_Version_004.zip SageMicStation_Version_004 station sagemic_local.py sagemic_scansend.py
+      Pass: SageMicStation_Version_004.zip next to the sagemic folder, well
+      under 600 KB. It never contains config.yaml (it is not in the
+      repository), so each station keeps its own settings and keys.
+      The station installs the files its station/manifest.json lists, and
+      refuses a zip that is missing one of them.
+
+   e. Put the tag on GitHub:
+        git push origin SageMicStation_Version_004
+      Pass: "* [new tag]  SageMicStation_Version_004 -> SageMicStation_Version_004"
+      The first push opens a GitHub sign-in window.
+
+   Later:
+        git tag -n                               every version with its note
+        git show SageMicStation_Version_004      the commit and its date
+        step d with an older tag                 the same zip again, identical
+   Number wrong (the control page suggests a different one)? Remove the tag
+   before it is used, and start again at c:
+        git tag -d SageMicStation_Version_004
+        git push origin :refs/tags/SageMicStation_Version_004   (only if pushed)
+   Keep the hubs and the tags in step: upload only zips made this way. A zip
+   made by hand uses up a number on the hub that GitHub does not know about.
+   For a test, use "Reinstall same version" or a tagged zip.
+
+   Without git (not recommended - nothing records which files it holds):
+   in the sagemic folder select the station folder, sagemic_local.py and
+   sagemic_scansend.py (not __pycache__) - right-click -> Compress to ZIP
+   file, and name it with the next number. The zip must hold them as in the
+   sagemic folder: station/manifest.json, station/install_agent.sh,
+   station/sagemic-helper, station/sagemic_agent.py, station/sagemic_update.py,
+   sagemic_local.py and sagemic_scansend.py.
+
+2. Upload it to the hub
+   Open the control page (login viewer). Under "Update software on the
+   Stations": "Select a file to upload" -> choose the zip -> Upload. It asks
+   for the admin password ("Allow changes for 15 minutes" saves typing it
+   again for the next steps).
+   Pass:  "SageMicStation_Version_004 is ready to install", and the line
+          "Station software ready to install" shows it with its size and time.
+   A wrong file name shows in red under Choose File as soon as the file is
+   chosen, with the number to use; nothing is uploaded.
+   Nothing has gone to the stations yet.
+
+3. See what the stations run now
+   The station table shows each station's version, marked
+     up to date   it runs the software ready to install
+     older        it runs a lower version number
+     different    anything else (a newer number, or a name from before)
+   A station shown offline gets the update once it is back online (below).
+   "Installed on the station" (under Install on) shows the chosen station's
+   version and when it was installed - or "no package installed yet (bench
+   install ...)" for a station still on the files it was installed with -
+   and the result of its last rollback or failed update.
+
+4. Update ONE station first
+   a. "Install on": choose the station, press Install (admin password if asked).
+   b. Progress shows right below the message, in 1-4 minutes:
+        verify -> check -> backup -> install -> health -> done
+      each ticked when finished. The sentence above the steps says what the
+      station is doing: green while it works and when it has finished, red
+      ending in FAILED if it failed, amber ending in ROLLED BACK if the
+      install failed but the station went back to the previous version and
+      runs it, amber while the hub waits for the station to come back online,
+      and amber "not sent: ..." when the hub stopped a waiting request (below).
+   c. Check the station: in the table it is online, "up to date", with no
+      new warnings.
+   If any step fails (a cross), the station puts its old files back by
+   itself, shows "rollback" ticked and keeps running the old version (see
+   "If it goes wrong").
+
+5. Then the rest
+   Once the first station runs well (give it an hour, or a detection or two),
+   choose "All stations" and press Install. It asks once more to make sure.
+   Each station's progress shows below. An offline station gets the update
+   once it is back online (within 24 h; after that, press Install again).
+   If the version fails on any station after you pressed Install, the
+   stations still waiting are not sent it: each shows "not sent: <version>
+   failed on <station>". Stations that were online got it at the same time
+   and roll back by themselves if it fails there too.
+
+6. Going back
+   "Roll back": the station chosen in "Install on" goes back to the version it
+   had before its last update. Pass: rollback ticked. A station keeps its
+   last 3 versions (in ~/sagemic_backup/ on the station).
+
+   "Reinstall same version" installs the ready software again even if the
+   station already has it (e.g. to repair a station's files).
+
+
+Other ways (same result)
+   WinSCP: copy the zip to /srv/sagemic/updates on the hub. In Node-RED edit
+     "Load package" to  {"file": "SageMicStation_Version_004.zip"} , Deploy,
+     press it. Pass: "Package SageMicStation_Version_004 loaded: ... bytes".
+   Node-RED buttons (section 5, "Update station" etc.) still work: edit the
+     station name in the node, Deploy, press it, and watch the Debug sidebar.
+
+
+If it goes wrong
+   What the control page says, and what to do:
+     The format for the name of    - rename the zip to the number it names
+       the zip file must be ...        (Versions above)
+     already uploaded with         - that number was used for other files: use
+       different files               the next number it suggests
+     The zip is ... KB             - over 600 KB: leave out __pycache__, old zips,
+                                     clips and other files
+     Wrong admin password          - 5 wrong in a row pause it for 1 minute
+     verify failed                 - the station's update key differs from the
+                                     hub's. On the station:
+                                       grep -A1 '^UPDATE' ~/sagemic/config/config.yaml
+                                     Fix: set UPDATE: KEY to the key from the hub
+                                     (setup_hub.sh show), then on the station
+                                     sudo bash station/install_agent.sh
+     check: package is missing ... - a required file is not in the zip (step 1)
+     check: <file> line N: ...     - a syntax error in that file: fix it on the PC,
+                                     zip with the next number and upload again
+     health failed + rollback      - the new files did not start properly. The
+                                     station is back on the old version. Look at
+                                     the reason on the station (below)
+     offline - sent once it is     - the station is offline: the hub sends the
+       back online                   update when it reports in again (24 h)
+     no answer / busy - sent       - the station did not answer within 2 min,
+       again once it reports in      or was busy: sent again when it reports in
+                                     (up to 10 times)
+     not sent: the hub now has ... - other software was uploaded while the
+                                     station was away: press Install again
+     not sent: <version> failed    - the version failed on another station
+       on <station>                  while this one waited: fix it, or press
+                                     Install again to send it anyway
+   On the station (ssh -J pi@sagemic-hub.local pi@192.168.100.50):
+     journalctl -u sagemic_update -n 30 --no-pager
+     cat /var/lib/sagemic/install.log    (the last install)
+   Requests are signed with the update key, used once and expire after
+   24 hours, so a request cannot be replayed later.
+
+What an update changes
+   Only the station's program files. config.yaml (settings, passwords,
+   update key), the clips and the logs are never touched.
+
+
+HOW IT WORKS
+============
+
+In short
+   Every station runs a small background program, the update agent
+   (service sagemic_update). It stays connected to the hub's MQTT broker
+   (TBMQ) and listens on a topic of its own. There is no schedule and the
+   station never checks for updates: the hub pushes a signed request, with
+   the new software inside it, to that topic. The update agent receives it,
+   checks that it really came from your hub, installs it, checks that the
+   station still works, and reports back. If anything goes wrong it puts
+   the old version back by itself.
+
+
+How the station listens for its topic
+
+   1. It works out its topic names
+      When sagemic_update starts (at boot) it reads ~/sagemic/config/config.yaml:
+        MQTT:
+          DEVICE: pi01          the station's name
+          BASE_TOPIC: sagemic   optional, sagemic if not set
+      and builds:
+        sagemic/_ctl/pi01/update/request    it listens here    (hub -> station)
+        sagemic/_ctl/pi01/update/progress   it reports here    (station -> hub)
+        sagemic/_ctl/pi01/update/state      its version here   (station -> hub)
+      Each station's topic is unique because its DEVICE name is unique. The
+      same name is used for the station's folder on the hub, its row on the
+      control page, and in the Node-RED buttons.
+
+   2. It finds the broker
+      The config says  BROKER: hub  rather than an address. The agent asks
+      the Pi's network manager which DHCP server gave eth0 its address -
+      always the hub, e.g. 192.168.100.1 on site 0. Before eth0 has an
+      address it tries sagemic-hub.local. While it is not connected it checks
+      again every 30 seconds, so it follows the hub if its address changes.
+
+   3. It connects and subscribes
+      It connects to the hub on port 1883 and logs in to TBMQ with the
+      station's MQTT username and password from config.yaml, as the client
+      sagemic-update-pi01 (TBMQ refuses clients without a valid login). Once
+      connected it sends one SUBSCRIBE for exactly
+        sagemic/_ctl/pi01/update/request
+      The broker notes: "connection sagemic-update-pi01 wants this topic".
+      That note is the whole mechanism (TBMQ's web page shows it under
+      Sessions). At the same moment the agent publishes its current version
+      to update/state; the broker keeps that message (retained), so the hub
+      always knows each station's last version.
+
+   4. It waits - without polling
+      A background thread keeps the connection open and otherwise does
+      nothing: no CPU, nothing sent until a message arrives. About once a
+      minute both sides exchange a tiny "still there?" ping (MQTT keep-alive),
+      so either side notices when the HaLow link has died.
+
+   5. The hub publishes, the broker matches
+      Pressing Install for pi01 on the control page (or "Update station"
+      with "station": "pi01" in Node-RED) makes Node-RED publish
+      the request to  sagemic/_ctl/pi01/update/request . The broker compares
+      that topic with every subscription it holds:
+        sagemic/_ctl/pi01/update/request   wanted by sagemic-update-pi01  -> deliver
+        sagemic/_ctl/canyon_north/...      wanted by another station      -> no match
+      and forwards it at once over pi01's open connection. The request is
+      sent with QoS 1 ("at least once"): the station must acknowledge it, and
+      the broker resends it while the connection is up until it does.
+      "Update ALL stations" is simply one message per station, each to that
+      station's own topic.
+
+   6. The station receives it
+      The message arriving starts the agent's message handler. It reads the
+      request and puts it in a queue; a separate worker thread picks it up
+      and does the checks and the install below, so the connection stays free
+      to send progress reports. If an install is already running, it answers
+      "busy" at once.
+
+   7. If the connection drops
+      The agent reconnects by itself (after 1 second, then up to every 30 s)
+      and subscribes again each time. It connects with a "clean session": the
+      broker forgets it while it is away, so a request published while the
+      station is offline would be dropped. The hub therefore keeps it: an
+      install or rollback for an offline station, or one the station did not
+      answer within 2 minutes, is sent again (newly signed) once the station
+      reports in, for up to 24 hours - unless the version failed on another
+      station meanwhile, then it is not sent. A station that went offline in
+      the middle of an install is not sent it again - it finishes the install
+      or rolls back by itself and reports the result when it is back.
+
+   The hub listens the other way round - for all stations at once - with
+   MQTT wildcards. "+" stands for exactly one part of the topic:
+        sagemic/+/+                          every clip
+        sagemic/_ctl/+/status                every station's status report
+        sagemic/_ctl/+/update/progress       every station's update progress
+        sagemic/_ctl/+/update/state          every station's installed version
+   The "+" picks up the station's name from the topic, which is how Node-RED
+   knows which station a message came from.
+   The station's other programs work the same way, each on its own topic:
+   the station agent listens on sagemic/_ctl/pi01/cmd (the command buttons),
+   and the clip sender gets the hub's "clip saved" on sagemic/_ctl/pi01/ack.
+
+
+What happens during an update
+
+   1. The package is loaded on the hub
+      The control page (or "Load package") reads the zip
+      and takes its version from the file name. Node-RED refuses it if it is
+      not a zip, is over 600 KB, or its number was used before for other
+      files. It computes its fingerprint (SHA-256 checksum), saves it in
+      /srv/sagemic/updates and keeps it ready to install (also across a
+      restart). Nothing has gone to a station yet.
+
+   2. Install (or "Update station") builds a signed request
+      For each target station Node-RED makes a request with:
+        - the action (install), the version name and the checksum
+        - the whole zip, as text
+        - a random one-time ID and the current time
+        - a signature: ID, action, version, checksum and time combined with
+          the update key (HMAC-SHA256)
+      The update key itself is never sent - only the signature, which cannot
+      be made without knowing the key. The request goes to
+      sagemic/_ctl/<station>/update/request (as described above).
+
+   3. The station checks the request - before touching anything
+      - Signature: it makes the signature again with its own copy of the
+        update key (config.yaml). Different -> "bad signature", refused.
+      - Not used before: it remembers the last 50 request IDs, so a recorded
+        request cannot be played back.
+      - Not too old: under 24 hours (so the station's clock matters).
+      - Checksum: the zip must match it - nothing damaged in transfer.
+      - Already installed? The same package again stops with "already
+        installed"; "Reinstall same version" adds "force" to install it anyway.
+      -> verify OK
+
+   4. It checks the new files - still without touching the running ones
+      It unpacks the zip into a temporary folder, taking only the files the
+      package's station/manifest.json lists (never config.yaml). It checks
+      that the required files are there, checks every Python and shell file
+      for syntax errors, and test-starts the new update agent and the new
+      station agent - so a broken package can never take away the hub's
+      ability to roll it back.
+      -> check OK
+
+   5. Backup, then copy in
+      The current files are copied to ~/sagemic_backup/<date-time>/ (the last
+      3 are kept), then the new files are copied into the sagemic folder
+      (~/sagemic, as laid out in the zip). The agent writes
+      down where it is ("installing") in a small state file.
+      -> backup OK
+
+   6. Install
+      It runs install_agent.sh through sagemic-helper - the one tool
+      allowed to do the root jobs (reinstalling and restarting the station's
+      services). The installer runs as its own separate system job, so it
+      continues even though it restarts the update agent itself. After that
+      restart the agent reads its state file, sees an install in progress and
+      continues watching over it.
+      -> install ...   (the connection drops for a few seconds - normal)
+
+   7. Health check (up to 4 minutes)
+      It waits until all the station's services are running - twice in a row,
+      15 seconds apart - and the detector has written a fresh "I'm alive"
+      heartbeat since the install (proof that BirdNET is really listening).
+
+   8. Keep it, or undo it
+      Healthy:  "done OK ... installed and running"; the new version is
+                recorded and published to update/state, so "Installed
+                versions?" and the control page show it.
+      Not healthy, or the installer failed: it restores the backup, runs the
+                installer again with the old files and reports rollback. The
+                station ends up on the old version, still working.
+
+   9. Everything is reported to the hub
+      Each stage goes to sagemic/_ctl/<station>/update/progress - what you
+      see in the Debug sidebar. The installed version goes to update/state,
+      which the broker keeps, so the hub always knows each station's version.
+
+   Why the update agent is separate
+      sagemic_update is its own program and uses nothing from the station
+      agent (sagemic_agent). Even if a bad update broke the station agent,
+      the update agent can still receive a rollback.
+
+
+What this explains
+   Station offline when you press the button
+      The hub keeps the request and sends it once the station is back online
+      (within 24 h).
+   A station with a different update key
+      Every update is refused with "bad signature". Set UPDATE: KEY in the
+      station's config.yaml to the key from the hub (setup_hub.sh show), then
+      run sudo bash station/install_agent.sh in ~/sagemic on the station.
+   Station clock badly wrong
+      The request may be refused as "older than 24 h". Press "Set clocks from
+      the hub", then update again.
+   "Roll back station"
+      Also a signed request: the station restores the files from before its
+      last update and runs the installer.
+   What never changes
+      config.yaml (settings, passwords, keys), the clips and the logs - only
+      program files are replaced.

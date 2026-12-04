@@ -1,0 +1,59 @@
+# SageMic hub: Mosquitto MQTT broker + Node-RED, on a Raspberry Pi (arm64).
+# Installed to /opt/sagemic-hub by setup_hub.sh, which also starts it:
+#   cd /opt/sagemic-hub && sudo docker compose ps | logs -f mosquitto | restart nodered
+#
+# MQTT for the stations: port 1883 with Mosquitto's logins (setup_hub.sh writes
+# them to mosquitto/passwd and their topics to mosquitto/acl: one login for
+# Node-RED, one shared by the stations, one for tests), and the hub firewall
+# (sagemic-hub-firewall) only lets the HaLow side and the containers reach it.
+# Web page: Node-RED 1880 (password protected). Mosquitto has no web page.
+# Ports are published on IPv4 only (0.0.0.0:): Docker would otherwise also
+# listen on IPv6, which the IPv4 firewall does not cover.
+
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mosquitto:
+    restart: always
+    image: "eclipse-mosquitto:2.0.20"
+    ports:
+      - "0.0.0.0:1883:1883"     # MQTT (stations, Node-RED)
+    logging: *logging
+    volumes:
+      - ./mosquitto:/mosquitto/config   # mosquitto.conf, passwd, acl (written by setup_hub.sh)
+      - mosquitto-data:/mosquitto/data  # retained messages (station list, versions, hub presence)
+
+  nodered:
+    restart: always
+    # pinned by digest: the 4.1 image as published on 2026-07-30 (the one the hub is
+    # tested with), so a re-run of the setup never pulls a different build. To move
+    # to a newer Node-RED, change this line on purpose and test.
+    image: "nodered/node-red:4.1@sha256:c81912d66cb3639170484395ada550c94dfe0a56289cfaec3c8e6dec31f0d164"
+    depends_on:
+      - mosquitto
+    ports:
+      - "0.0.0.0:1880:1880"     # Node-RED editor and the control page /sagemic/control
+    logging: *logging
+    env_file:
+      - hub.env         # site, update key (written by setup_hub.sh)
+    environment:
+      TZ: "${TZ:-America/Los_Angeles}"
+      # station software is named by its zip: SageMicStation_Version_004.zip is
+      # version SageMicStation_Version_004 (prefix + this many digits)
+      SAGEMIC_VERSION_PREFIX: "SageMicStation_Version_"
+      SAGEMIC_VERSION_DIGITS: "3"
+      # control page: the application's name and the word for one device; uploaded
+      # model zips checked as BirdNET models (birdnet), or any zip (any)
+      SAGEMIC_APP_NAME: "SageMic"
+      SAGEMIC_DEVICE_WORD: "station"
+      SAGEMIC_DATA_CHECK: "birdnet"
+    volumes:
+      - ./nodered:/data             # settings.js, flows.json
+      - /srv/sagemic:/sagemic       # clips, detections.csv, status_log.csv, updates
+
+volumes:
+  mosquitto-data:

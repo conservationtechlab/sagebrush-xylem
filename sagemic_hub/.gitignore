@@ -1,0 +1,27 @@
+# Never commit secrets: cloud certificates, keys, hub keys, answers files,
+# backups (setup_hub.sh backup writes sagemic-backup-site<N>-*.tgz.enc)
+certs/
+*.pem
+*.crt
+*.key
+*.p12
+*.enc
+*.tgz
+hub.env
+.env
+*.answers
+answers*.txt
+mqtt-users.json
+passwd
+passwd.new
+acl.new
+
+# Python and editor leftovers
+__pycache__/
+*.pyc
+.vscode/
+
+# Recordings and test data
+*.flac
+*.wav
+test_data/
