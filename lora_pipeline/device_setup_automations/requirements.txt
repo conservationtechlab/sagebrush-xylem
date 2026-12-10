@@ -1,0 +1,5 @@
+chirpstack-api>=4.0
+requests
+pillow
+pillow-heif
+zxing-cpp
