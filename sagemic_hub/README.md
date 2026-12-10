@@ -75,6 +75,8 @@ ssh pi@sagemic-hub.local
 The first time it asks "Are you sure you want to continue connecting (yes/no)?" - type `yes`,
 then the Pi's password.
 
+To close the SSH session, type `exit`.
+
 ## 3. Download the hub software
 Once connected to the Pi as described in Step 2, install git, then clone the sagebrush-xylem
 repository as `pi` (not with sudo), and link its `sagemic_hub` folder to `~/SageMicHub` - the
@@ -88,11 +90,14 @@ ln -s ~/sagebrush-xylem/sagemic_hub ~/SageMicHub
 sagemic_hub folder.)
 
 ## 4. Install and set up the hub
-Leave eth0 unplugged until step 5: it must only ever go to the HaLow gate.
+Leave eth0 unplugged until step 5: eth0 must only connect to the HaLow gate dongle.
 
-From a terminal, SSH into the Pi and start the setup:
+If you are no longer connected to the Pi from step 3, SSH into it again from a terminal:
 ```
 ssh pi@sagemic-hub.local
+```
+Then start the setup:
+```
 cd ~/SageMicHub
 sudo bash setup_hub.sh
 ```
@@ -103,8 +108,12 @@ If the connection drops before the setup has finished, SSH in again and run
 `sudo bash setup_hub.sh` again - it is safe to run again, and finished steps are quick.
 
 At the end, under **Check**, there is one line per check: OK, WARN or FAIL. All OK means done;
-read any WARN line. "WARN eth0 does not have 192.168.(100+site).1 yet" is expected here: the
-gate is connected in step 5. Then **Hub installation complete.**
+read any WARN line. This WARN is expected here, because the gate is connected in step 5
+(site 1 shown):
+```
+WARN  eth0 has 192.168.101.1 but no link - gate not connected or not powered
+```
+Then **Hub installation complete.**
 
 If a check fails, the setup ends instead with "Some checks failed - see FAIL above": fix what
 the FAIL line says, then run `sudo bash setup_hub.sh` again.

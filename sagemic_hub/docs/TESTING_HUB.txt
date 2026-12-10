@@ -23,7 +23,8 @@ You need:
     programs) with its HaLow mesh point dongle (docs/HALOW_DONGLES.txt). It is
     only used as a device on the HaLow network; the station itself is not
     tested here.
-  - Starlink (for part 3), or another router with internet on eth1.
+  - Starlink (for part 3), another router with internet, or a Windows PC
+    sharing its Wi-Fi internet (part 3, "Without Starlink").
 
 
 1. Hub status
@@ -56,16 +57,37 @@ Unplug the PC's cable afterwards.
 
 3. Starlink
 -----------
+Tests that the hub gets an address and its internet through eth1, the way it
+does from Starlink at the site (without Starlink, see below).
 Cable eth1 to the Starlink router (docs/HUB_STARLINK.txt steps 1-2).
 [hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh check
 Pass:  under "Internet (Starlink) connection": "OK internet via eth1" and
        "OK internet reachable".
+       ("via wlan0": the hub's Wi-Fi is used instead. Run  ip route show default
+       - the eth1 line must come first.)
 [hub]  ip -br addr show eth1
-Pass:  eth1 has an address from the Starlink router (not 192.168.101.x).
+Pass:  eth1 has an address from the Starlink router (not 192.168.101.x), or
+       192.168.137.x from the PC.
+
+Without Starlink: a Windows PC shares its Wi-Fi internet with the hub
+(Internet Connection Sharing). Needs admin rights on the PC.
+  1. On the PC, connected to the internet over Wi-Fi: Control Panel ->
+     Network and Sharing Center -> Change adapter settings. Right-click Wi-Fi
+     -> Properties -> Sharing: tick "Allow other network users to connect
+     through this computer's Internet connection", and under "Home networking
+     connection" choose the PC's Ethernet adapter. OK.
+     (Windows sets the PC's Ethernet port to 192.168.137.1 and hands out
+     192.168.137.x addresses on it.)
+  2. Cable the PC's Ethernet port to the hub's USB-Ethernet adapter (eth1).
+     Wait a minute, then run the checks above.
+  3. Afterwards untick the sharing box on the PC's Wi-Fi adapter: this puts
+     the PC's Ethernet settings back.
+This tests the hub side only. The Starlink connection itself is checked at the
+site (docs/HUB_STARLINK.txt).
 
 
-4. Gate address
----------------
+4. Gate address (the hub's HaLow dongle (Mesh Gate), cabled to eth0)
+--------------------------------------------------------------------
 [hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh status
 Pass:  under "Devices", sagemic-gate at 192.168.101.2, note "fixed".
 [hub]  ping -c 3 192.168.101.2
@@ -76,16 +98,30 @@ Pass:  3 replies.
 ---------------------------------------
 Power up the station with its mesh point dongle. Wait 3 minutes.
 [hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh status
-Expected for a new station: the station Pi (type "station") and its dongle
-(mp-<station name>, type "dongle") are listed with the note
-"fixed 192.168.101.50 after a power cycle" (and .200 for the dongle). The hub
-has reserved their fixed addresses, but they keep the first, automatic address
-(.100-.199) until they ask again.
-Unplug the station's power for 10 s (sudo reboot keeps the old address), plug
-it back in, wait 3 minutes.
+Expected for a new station (example: station "sagemic", dongle "mp-lab1"):
+
+  TYPE     NAME           ADDRESS          NOTE
+  gate     sagemic-gate   192.168.101.2    fixed
+  dongle   mp-lab1        192.168.101.102  fixed 192.168.101.200 after a power cycle
+  station  sagemic        192.168.101.155  fixed 192.168.101.50 after a power cycle
+
+  ADDRESS = the address it has now: a first, automatic one (.100-.199).
+  NOTE    = the fixed address the hub has reserved for it; it moves there
+            after a power cycle.
+  (The status also shows each device's MAC, left out here.)
+
+Unplug the station's power for 10 s (sudo reboot keeps the old address); if
+the dongle has its own power supply, unplug that too. Plug back in, wait 3
+minutes.
 [hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh status
-Pass:  the station Pi is type "station" at 192.168.101.50 or up, and its dongle
-       type "dongle" at 192.168.101.200 or up, note "fixed" for both.
+Pass:
+
+  TYPE     NAME           ADDRESS          NOTE
+  gate     sagemic-gate   192.168.101.2    fixed
+  dongle   mp-lab1        192.168.101.200  fixed
+  station  sagemic        192.168.101.50   fixed
+
+       The station at .50 or up and its dongle at .200 or up, NOTE "fixed".
        (A station that has been on this hub before is already "fixed" the
        first time: no power cycle needed.)
 [hub]  ping -c 3 <station IP>
@@ -97,8 +133,10 @@ Pass:  3 replies.
 [PC]   ssh -J pi@sagemic-hub.local pi@<station IP>
 Pass:  it asks for the hub's password, then the station's, and the prompt shows
        the station's name (docs/HUB_OPERATIONS.md, "Reaching a station").
+Copy a file from the station, through the hub, to the PC. The file is placed
+in the folder PowerShell is in, typically C:\Users\<username>.
 [PC]   scp -J pi@sagemic-hub.local pi@<station IP>:sagemic/config/config.yaml .
-Pass:  the station's config.yaml is copied to the PC's current folder.
+Pass:  the station's config.yaml is in that folder on the PC.
 
 
 7. What the station got from the hub
@@ -107,25 +145,14 @@ Pass:  the station's config.yaml is copied to the PC's current folder.
 Pass:  dhcp_server_identifier = 192.168.101.1 and ntp_servers = 192.168.101.1;
        no routers or domain_name_servers address (the hub hands out no gateway
        and no DNS).
+       Lines starting "requested_" (e.g. requested_routers = 1) are expected:
+       they are what the station asked for, not what the hub gave it.
 [station]  ip route show default
 Pass:  no line with eth0 (a line with wlan0 is fine while the station still has
        Wi-Fi).
 
 
-8. Station clock from the hub
------------------------------
-Turn the station's Wi-Fi off, so the hub is its only time source:
-[station]  sudo nmcli radio wifi off
-Wait 5 minutes.
-[station]  timedatectl | grep synchronized
-Pass:  System clock synchronized: yes
-[hub]  sudo bash ~/SageMicHub/dhcp/install_dhcp_server.sh status
-Pass:  under "Time", "Stations asking for the time" lists the station's IP.
-Fail:  the station is not listed -> it does not ask the hub for the time.
-(Wi-Fi back on for the next parts if you like:  sudo nmcli radio wifi on)
-
-
-9. Hub restart: everything comes back by itself
+8. Hub restart: everything comes back by itself
 -----------------------------------------------
 Tests that after a power loss or restart the hub starts its DHCP and time
 server, and gives the gate, the station and its dongle the same fixed
@@ -139,8 +166,8 @@ Pass:  under "Check" every line is OK.
        without touching the gate or the station.
 
 
-10. Station restart: it keeps its fixed address
------------------------------------------------
+9. Station restart: it keeps its fixed address
+----------------------------------------------
 Tests that the hub gives a station and its dongle the same fixed addresses
 every time they power up, so the station can always be found at the same
 address. This is the station's second power cycle (the first was in part 5).

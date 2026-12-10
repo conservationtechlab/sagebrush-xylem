@@ -138,18 +138,32 @@ step_dhcp() {
   ok "time server running"
 }
 
-step_check() {
+step_check() {   # [wait]: during the full setup, give the clock up to 2 minutes to synchronize
   title "Check"
   local bad=0 free uplink
   if systemctl is-active --quiet dnsmasq; then ok "DHCP running"; else fail "DHCP not running"; bad=1; fi
   if systemctl is-active --quiet chrony; then ok "time server running"; else fail "time server not running"; bad=1; fi
-  if ip -4 -o addr show "$IFACE" 2>/dev/null | grep -qw "192.168.$((100 + SITE)).1"; then
-    ok "$IFACE (HaLow side) has 192.168.$((100 + SITE)).1"
+  # the address stays on eth0 with no gate connected, so the link (carrier) is checked as well
+  local hub_ip="192.168.$((100 + SITE)).1" link
+  link="$(cat "/sys/class/net/$IFACE/carrier" 2>/dev/null || echo 0)"
+  if ! ip -4 -o addr show "$IFACE" 2>/dev/null | grep -qw "$hub_ip"; then
+    warn "$IFACE does not have $hub_ip - run:  sudo bash setup_hub.sh dhcp"
+  elif [[ "$link" == 1 ]]; then
+    ok "$IFACE (HaLow side) has $hub_ip, link up"
   else
-    warn "$IFACE does not have 192.168.$((100 + SITE)).1 yet (no cable to the gate? it is set when one is connected)"
+    warn "$IFACE has $hub_ip but no link - gate not connected or not powered"
   fi
-  # Reference ID 7F7F0101 = serving its own clock, 00000000 = no source yet
-  local ref; ref="$(chronyc -n tracking 2>/dev/null | awk -F': ' '/Reference ID/{print $2}' || true)"
+  # Reference ID 7F7F0101 = serving its own clock, 00000000 = no source yet.
+  # The time server was started moments ago by the full setup: chrony needs a minute or
+  # two to reach the internet time servers, so wait for it (status and check do not wait).
+  local ref i tries=1
+  [[ "${1:-}" == wait ]] && tries=24
+  for ((i = 1; i <= tries; i++)); do
+    ref="$(chronyc -n tracking 2>/dev/null | awk -F': ' '/Reference ID/{print $2}' || true)"
+    [[ -n "$ref" && "$ref" != 7F7F0101* && "$ref" != 00000000* ]] && break
+    (( i == 1 && tries > 1 )) && echo "  ...   waiting for the hub clock to synchronize (up to 2 minutes)"
+    (( i < tries )) && sleep 5
+  done
   if [[ -n "$ref" && "$ref" != 7F7F0101* && "$ref" != 00000000* ]]; then ok "hub clock synchronized to the internet"
   else warn "hub clock not synchronized to the internet yet - check again in a few minutes:  sudo bash setup_hub.sh status"; fi
   uplink="$(ip route show default | awk '{for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}' | head -1)"
@@ -173,7 +187,7 @@ run_all() {
   ensure_tmux
   step_site
   step_packages; step_uplink; step_dhcp
-  if step_check; then
+  if step_check wait; then
     echo; echo "Hub installation complete."
   else
     echo; echo "Some checks failed - see FAIL above. Fix, then run  sudo bash setup_hub.sh  again."
