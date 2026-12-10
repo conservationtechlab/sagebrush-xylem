@@ -1,0 +1,13 @@
+# Never commit secrets: keys, certificates
+*.pem
+*.crt
+*.key
+.env
+
+# Editor leftovers
+.vscode/
+
+# Recordings and test data
+*.flac
+*.wav
+test_data/
