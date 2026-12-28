@@ -1,7 +1,7 @@
 #!/bin/bash
-# Set up the hub Raspberry Pi (Raspberry Pi OS Bookworm or Trixie, 64-bit) as the DHCP
+# Set up the hub Raspberry Pi (Raspberry Pi OS Trixie, 64-bit) as the DHCP
 # and time server for the SageMic HaLow network, one step at a time.
-# For a new hub, setup_hub.sh runs all the steps for you (test: docs/TESTING_HUB.txt).
+# For a new hub, setup_hub.sh runs all the steps for you (test: docs/TESTING_HUB.md).
 #
 #   sudo bash install_dhcp_server.sh check     1. show ports, routes, packages (changes nothing)
 #   sudo bash install_dhcp_server.sh install   2. install dnsmasq + chrony (needs internet once)
