@@ -1,7 +1,7 @@
 #!/bin/bash
-# Set up a SageMic hub (Raspberry Pi, Raspberry Pi OS 64-bit) from a fresh SD card as the
+# Set up a SageMic hub (Raspberry Pi, Raspberry Pi OS Trixie 64-bit) from a fresh SD card as the
 # DHCP and time server for the HaLow network, with Starlink on the second Ethernet port.
-# See README.md for the SD card preparation and docs/TESTING_HUB.txt for the tests.
+# See README.md for the SD card preparation and docs/TESTING_HUB.md for the tests.
 #
 #   sudo bash setup_hub.sh            full setup - asks for the site number; safe to run again
 #   sudo bash setup_hub.sh status     everything at a glance

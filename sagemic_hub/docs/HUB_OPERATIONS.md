@@ -1,8 +1,8 @@
 # SageMic hub - operations
 
 Using the hub once it is installed. Installing a hub: the [README](../README.md).
-Functional test of a hub: [TESTING_HUB.txt](TESTING_HUB.txt).
-All the supporting documents: [INDEX.md](INDEX.md).
+Functional test of a hub: [TESTING_HUB.md](TESTING_HUB.md).
+All the supporting documents: [README.md](README.md).
 
 - [Procedures](#procedures): reaching a station
 - [Reference](#reference): network and addresses, connecting from the PC, what is installed
@@ -21,37 +21,37 @@ Windows PowerShell), not on the hub.
 - The **hub's address**: `sagemic-hub.local`, with the PC on the same network as the hub - the
   Starlink router's Wi-Fi, the Wi-Fi network the hub is on, or a cable to the hub's eth1. (The
   hub is not reachable from the office.)
-- Two passwords: the **hub's** `pi` password and the **station's** `pi` password (the ones set in
-  Raspberry Pi Imager for each card).
+- Two usernames and passwords: the **hub's** and the **station's** (the ones set in Raspberry Pi
+  Imager for each card). They are shown below as `<hub username>` and `<station username>`.
 
 On the bench, while the station still has its own Wi-Fi, it is simpler to connect to it directly
-(one key, one password): `ssh pi@<station name>.local`. Going through the hub is for stations on
+(one key, one password): `ssh <station username>@<station name>.local`. Going through the hub is for stations on
 HaLow only.
 
 **2. Log in to the station**
 ```
-ssh -J pi@sagemic-hub.local pi@192.168.101.50
+ssh -J <hub username>@sagemic-hub.local <station username>@192.168.101.50
 ```
 It asks, in this order:
 1. The first time only - the **hub's** key:
    `The authenticity of host 'sagemic-hub.local (...)' can't be established ... (yes/no/[fingerprint])?`
    Type `yes`.
-2. The **hub's** password: `pi@sagemic-hub.local's password:`
+2. The **hub's** password: `<hub username>@sagemic-hub.local's password:`
 3. The first time only - the **station's** key: `The authenticity of host '192.168.101.50' ...`
    Type `yes`.
-4. The **station's** password: `pi@192.168.101.50's password:`
+4. The **station's** password: `<station username>@192.168.101.50's password:`
 
 Each password prompt names the computer it belongs to. The prompt then shows the station's name
-(e.g. `pi@canyon-north:~ $`). `exit` ends the session.
+(e.g. `<station username>@canyon-north:~ $`). `exit` ends the session.
 
 **3. Copy files to or from the station**
-To the station (lands in `/home/pi`):
+To the station (lands in your home folder there):
 ```
-scp -J pi@sagemic-hub.local C:\Users\<your folder>\Documents\<file> pi@192.168.101.50:
+scp -J <hub username>@sagemic-hub.local C:\Users\<your folder>\Documents\<file> <station username>@192.168.101.50:
 ```
 From the station to the PC:
 ```
-scp -J pi@sagemic-hub.local pi@192.168.101.50:<path on the station> C:\Users\<your folder>\Documents\
+scp -J <hub username>@sagemic-hub.local <station username>@192.168.101.50:<path on the station> C:\Users\<your folder>\Documents\
 ```
 The questions and passwords come in the same order as in step 2.
 
@@ -97,12 +97,12 @@ settings file in Notepad:
 notepad $HOME\.ssh\config
 ```
 (Notepad asks to create it the first time - Yes.) Add one block per station, with its name, its
-IP address and the hub's address, and save:
+IP address, the usernames and the hub's address, and save:
 ```
 Host canyon_north
     HostName 192.168.101.50
-    User pi
-    ProxyJump pi@sagemic-hub.local
+    User <station username>
+    ProxyJump <hub username>@sagemic-hub.local
 ```
 Then `ssh canyon_north` logs in, and `scp <file> canyon_north:` copies to it - the same questions
 and passwords as in step 2.
@@ -115,11 +115,11 @@ ssh-keygen -t ed25519
 ```
 Give it to the hub (asks for the hub's password one last time):
 ```
-type $HOME\.ssh\id_ed25519.pub | ssh pi@sagemic-hub.local "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+type $HOME\.ssh\id_ed25519.pub | ssh <hub username>@sagemic-hub.local "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
 ```
 and to each station (asks for the hub's and the station's password one last time):
 ```
-type $HOME\.ssh\id_ed25519.pub | ssh -J pi@sagemic-hub.local pi@192.168.101.50 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+type $HOME\.ssh\id_ed25519.pub | ssh -J <hub username>@sagemic-hub.local <station username>@192.168.101.50 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
 ```
 A rewritten SD card forgets the key: give it to that hub or station again.
 
@@ -155,7 +155,7 @@ Example for site 1:
 No gateway or DNS is handed out. A device moves to its fixed address at its
 power cycle (unplug 10 s; `sudo reboot` keeps the old address).
 Addresses set by hand in `dhcp_reservations.conf` always win.
-Dongle settings: [HALOW_DONGLES.txt](HALOW_DONGLES.txt) (gate and mesh points in Bridge mode;
+Dongle settings: [HALOW_DONGLES.md](HALOW_DONGLES.md) (gate and mesh points in Bridge mode;
 use a different Mesh ID per site).
 
 ### Connecting to the hub from the PC
